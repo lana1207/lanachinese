@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { supabase, Profile, Lesson, Assignment, Submission, QuizQuestion, ClassRoom } from "@/lib/supabase";
-import { BookPlus, ClipboardPlus, Users, Plus, Trash2, Check, GraduationCap, Copy } from "lucide-react";
+import { BookPlus, ClipboardPlus, Users, Plus, Trash2, Check, GraduationCap, Copy, FileUp, Sparkles } from "lucide-react";
 
 export default function TeacherDashboard() {
   const [tab, setTab] = useState<"progress" | "classes" | "lessons" | "assignments">("progress");
@@ -21,7 +21,7 @@ export default function TeacherDashboard() {
   const [savingClass, setSavingClass] = useState(false);
 
   // Form Bài học mới
-  const [lClassId, setLClassId] = useState("");
+  const [lClassIds, setLClassIds] = useState<string[]>([]);
   const [lTitle, setLTitle] = useState("");
   const [lDesc, setLDesc] = useState("");
   const [lVideo, setLVideo] = useState("");
@@ -30,7 +30,7 @@ export default function TeacherDashboard() {
   const [savingLesson, setSavingLesson] = useState(false);
 
   // Form Bài tập mới
-  const [aClassId, setAClassId] = useState("");
+  const [aClassIds, setAClassIds] = useState<string[]>([]);
   const [aTitle, setATitle] = useState("");
   const [aType, setAType] = useState<"quiz" | "speaking" | "handwriting">("quiz");
   const [aLessonId, setALessonId] = useState("");
@@ -40,6 +40,50 @@ export default function TeacherDashboard() {
     { question: "Từ '你好' đọc là gì?", options: ["nǐ hǎo", "xièxie", "zàijiàn", "duìbuqǐ"], correctIndex: 0 },
   ]);
   const [savingAssignment, setSavingAssignment] = useState(false);
+  const [showJsonPaste, setShowJsonPaste] = useState(false);
+  const [jsonPasteText, setJsonPasteText] = useState("");
+
+  const aiPromptTemplate = `Dựa vào bài khóa tiếng Trung tôi gửi kèm, hãy tạo 10 câu hỏi trắc nghiệm (gồm từ vựng, pinyin, ngữ pháp và đọc hiểu). Xuất kết quả dưới dạng một file JSON (hoặc đoạn mã JSON thuần) theo đúng cấu trúc sau để tôi nhập vào web:
+[
+  {
+    "question": "Nội dung câu hỏi",
+    "options": ["Đáp án A", "Đáp án B", "Đáp án C", "Đáp án D"],
+    "correctIndex": 0
+  }
+]
+Lưu ý: correctIndex là số thứ tự của đáp án đúng (0 là A, 1 là B, 2 là C, 3 là D).`;
+
+  const parseAndLoadQuizJson = (rawText: string) => {
+    try {
+      const cleaned = rawText.replace(/```json/gi, "").replace(/```/g, "").trim();
+      const parsed = JSON.parse(cleaned);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        alert("File/đoạn mã chưa đúng định dạng danh sách câu hỏi JSON.");
+        return;
+      }
+      const normalized: QuizQuestion[] = parsed.map((item) => ({
+        question: String(item.question || ""),
+        options: Array.isArray(item.options) && item.options.length >= 2
+          ? item.options.slice(0, 4).map(String)
+          : ["", "", "", ""],
+        correctIndex: typeof item.correctIndex === "number" ? item.correctIndex : 0,
+      }));
+      setQuizList(normalized);
+      setShowJsonPaste(false);
+      setJsonPasteText("");
+      alert(`Đã nhập thành công ${normalized.length} câu hỏi từ AI!`);
+    } catch {
+      alert("Không đọc được dữ liệu JSON. Hãy đảm bảo file/đoạn mã đúng cấu trúc JSON từ AI.");
+    }
+  };
+
+  const handleUploadQuizFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    parseAndLoadQuizJson(text);
+    e.target.value = "";
+  };
 
   // State chấm bài
   const [gradingId, setGradingId] = useState<string | null>(null);
@@ -125,14 +169,16 @@ export default function TeacherDashboard() {
           return { hanzi, pinyin, meaning };
         });
 
-      const { error } = await supabase.from("lessons").insert({
-        class_id: lClassId || null,
+      const targetClassIds = lClassIds.length > 0 ? lClassIds : [null];
+      const rowsToInsert = targetClassIds.map((cid) => ({
+        class_id: cid,
         title: lTitle,
         description: lDesc,
         video_url: lVideo,
         pdf_url: pdfUrl,
         vocab_json: vocabJson,
-      });
+      }));
+      const { error } = await supabase.from("lessons").insert(rowsToInsert);
       if (error) throw error;
 
       alert("Đã đăng bài học mới!");
@@ -152,15 +198,17 @@ export default function TeacherDashboard() {
     e.preventDefault();
     setSavingAssignment(true);
     try {
-      const { error } = await supabase.from("assignments").insert({
-        class_id: aClassId || null,
+      const targetClassIds = aClassIds.length > 0 ? aClassIds : [null];
+      const rowsToInsert = targetClassIds.map((cid) => ({
+        class_id: cid,
         lesson_id: aLessonId || null,
         title: aTitle,
         type: aType,
         instructions: aInstructions,
         quiz_json: aType === "quiz" ? quizList : [],
         due_date: aDueDate || null,
-      });
+      }));
+      const { error } = await supabase.from("assignments").insert(rowsToInsert);
       if (error) throw error;
 
       alert("Đã giao bài tập mới!");
@@ -555,32 +603,53 @@ export default function TeacherDashboard() {
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
           <h2 className="text-lg font-bold text-slate-900">Thêm bài học ôn tập mới</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">Dành cho lớp</label>
-              <select
-                value={lClassId}
-                onChange={(e) => setLClassId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Chung (Tất cả các lớp đều thấy)</option>
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">
+              Chọn lớp áp dụng (không tick lớp nào = tất cả các lớp đều thấy)
+            </label>
+            <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              {classes.length === 0 && (
+                <span className="text-xs text-slate-500">
+                  Chưa có lớp nào. Hãy tạo từng lớp ở tab Quản lý Lớp học.
+                </span>
+              )}
+              {classes.map((c) => {
+                const checked = lClassIds.includes(c.id);
+                return (
+                  <label
+                    key={c.id}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      checked
+                        ? "border-rose-500 bg-rose-50 text-rose-800"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setLClassIds((prev) =>
+                          checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                        )
+                      }
+                      className="accent-rose-600"
+                    />
+                    <span>{c.name}</span>
+                    {c.schedule && <span className="text-slate-400">({c.schedule})</span>}
+                  </label>
+                );
+              })}
             </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">Tên bài học</label>
-              <input
-                required
-                value={lTitle}
-                onChange={(e) => setLTitle(e.target.value)}
-                placeholder="Ví dụ: Bài 1 - Chào hỏi cơ bản"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-slate-700">Tên bài học</label>
+            <input
+              required
+              value={lTitle}
+              onChange={(e) => setLTitle(e.target.value)}
+              placeholder="Ví dụ: Bài 1 - Chào hỏi cơ bản"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">Ghi chú / Tóm tắt bài</label>
@@ -644,22 +713,45 @@ export default function TeacherDashboard() {
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
           <h2 className="text-lg font-bold text-slate-900">Giao bài tập mới cho học sinh</h2>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">Giao cho lớp</label>
-              <select
-                value={aClassId}
-                onChange={(e) => setAClassId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Chung (Tất cả lớp)</option>
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">
+              Giao cho lớp (tick chọn từng lớp cụ thể, không tick = tất cả các lớp)
+            </label>
+            <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              {classes.length === 0 && (
+                <span className="text-xs text-slate-500">
+                  Chưa có lớp nào. Hãy tạo từng lớp ở tab Quản lý Lớp học.
+                </span>
+              )}
+              {classes.map((c) => {
+                const checked = aClassIds.includes(c.id);
+                return (
+                  <label
+                    key={c.id}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      checked
+                        ? "border-rose-500 bg-rose-50 text-rose-800"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setAClassIds((prev) =>
+                          checked ? prev.filter((id) => id !== c.id) : [...prev, c.id]
+                        )
+                      }
+                      className="accent-rose-600"
+                    />
+                    <span>{c.name}</span>
+                    {c.schedule && <span className="text-slate-400">({c.schedule})</span>}
+                  </label>
+                );
+              })}
             </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">Tiêu đề bài tập</label>
               <input
@@ -724,21 +816,82 @@ export default function TeacherDashboard() {
 
           {aType === "quiz" && (
             <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-800">Danh sách câu hỏi trắc nghiệm</h3>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setQuizList((prev) => [
-                      ...prev,
-                      { question: "", options: ["", "", "", ""], correctIndex: 0 },
-                    ])
-                  }
-                  className="flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-sm hover:bg-rose-50"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Thêm câu hỏi
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-800">
+                  Danh sách câu hỏi trắc nghiệm ({quizList.length} câu)
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(aiPromptTemplate);
+                      alert("Đã copy câu lệnh mẫu! Bạn chỉ cần dán vào AI kèm file bài khóa.");
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Copy lệnh AI
+                  </button>
+                  <label className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-100">
+                    <FileUp className="h-3.5 w-3.5" /> Tải file .json
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleUploadQuizFile}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowJsonPaste(!showJsonPaste)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-100"
+                  >
+                    Dán JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuizList((prev) => [
+                        ...prev,
+                        { question: "", options: ["", "", "", ""], correctIndex: 0 },
+                      ])
+                    }
+                    className="flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-sm hover:bg-rose-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Thêm câu hỏi
+                  </button>
+                </div>
               </div>
+
+              {showJsonPaste && (
+                <div className="space-y-2 rounded-lg border border-amber-200 bg-white p-3">
+                  <p className="text-xs text-slate-600">
+                    Dán đoạn mã JSON câu hỏi do AI tạo vào đây rồi bấm Nhập:
+                  </p>
+                  <textarea
+                    rows={5}
+                    value={jsonPasteText}
+                    onChange={(e) => setJsonPasteText(e.target.value)}
+                    placeholder='[{"question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0}]'
+                    className="w-full rounded border border-slate-300 p-2 font-mono text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => parseAndLoadQuizJson(jsonPasteText)}
+                      className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Nhập câu hỏi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowJsonPaste(false)}
+                      className="rounded border border-slate-300 px-3 py-1.5 text-xs text-slate-600"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {quizList.map((q, qIdx) => (
                 <div key={qIdx} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
