@@ -38,8 +38,9 @@ function itemBelongsToClass(itemClassIds: string[] | undefined, itemClassId: str
 export default function TeacherDashboard() {
   const [tab, setTab] = useState<"progress" | "classes" | "lessons" | "assignments">("progress");
 
-  const [hskFilter, setHskFilter] = useState<string>("all");
-  const [selectedClassId, setSelectedClassId] = useState<string>("all");
+  const [hskFilter, setHskFilter] = useState<HskLevel>("HSK1");
+  const [selectedClassId, setSelectedClassId] = useState<string>("");
+  const [classListHsk, setClassListHsk] = useState<HskLevel>("HSK1");
   const [studentSearch, setStudentSearch] = useState("");
   const [selectedStudentDetail, setSelectedStudentDetail] = useState<Profile | null>(null);
 
@@ -168,7 +169,8 @@ export default function TeacherDashboard() {
     try {
       let pdfUrl = "";
       if (lPdfFile) {
-        const path = `lessons/${Date.now()}-${lPdfFile.name}`;
+        const ext = (lPdfFile.name.split(".").pop() || "pdf").replace(/[^a-zA-Z0-9]/g, "") || "pdf";
+        const path = `lessons/${Date.now()}.${ext}`;
         const { error: upErr } = await supabase.storage.from("homework-files").upload(path, lPdfFile);
         if (upErr) throw upErr;
         pdfUrl = supabase.storage.from("homework-files").getPublicUrl(path).data.publicUrl;
@@ -442,23 +444,20 @@ ${schemaParts.join(",\n")}
     else loadAll();
   };
 
-  const filteredClasses =
-    hskFilter === "all" ? classes : classes.filter((c) => c.hsk_level === hskFilter);
+  const filteredClasses = classes.filter((c) => c.hsk_level === hskFilter);
+  const isSearching = studentSearch.trim().length > 0;
 
   const filteredStudents = students.filter((st) => {
-    const cls = classes.find((c) => c.id === st.class_id);
-    if (hskFilter !== "all" && cls?.hsk_level !== hskFilter) return false;
-    if (selectedClassId === "none" && st.class_id) return false;
-    if (selectedClassId !== "all" && selectedClassId !== "none" && st.class_id !== selectedClassId)
-      return false;
-    if (studentSearch.trim()) {
+    if (isSearching) {
       const q = studentSearch.trim().toLowerCase();
       const matchName = st.full_name.toLowerCase().includes(q);
       const matchId = (st.student_code || "").includes(q);
       const matchEmail = st.email.toLowerCase().includes(q);
-      if (!matchName && !matchId && !matchEmail) return false;
+      return matchName || matchId || matchEmail;
     }
-    return true;
+    if (!selectedClassId) return false;
+    if (selectedClassId === "none") return !st.class_id;
+    return st.class_id === selectedClassId;
   });
 
   const renderClassBadges = (ids: string[] | undefined, legacyId: string | null) => {
@@ -562,71 +561,82 @@ ${schemaParts.join(",\n")}
 
       {tab === "progress" && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="relative min-w-[220px] flex-1">
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="relative">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Tìm theo Tên hoặc ID học sinh (10 số)..."
+                placeholder="Tìm nhanh theo Tên hoặc ID học sinh (10 số)..."
                 className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm"
               />
             </div>
-            <select
-              value={hskFilter}
-              onChange={(e) => {
-                setHskFilter(e.target.value);
-                setSelectedClassId("all");
-              }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            >
-              <option value="all">Tất cả khóa HSK</option>
-              <option value="HSK1">HSK1</option>
-              <option value="HSK2">HSK2</option>
-              <option value="HSK3">HSK3</option>
-              <option value="HSK4">HSK4</option>
-              <option value="HSK5">HSK5</option>
-            </select>
-          </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => setSelectedClassId("all")}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                selectedClassId === "all"
-                  ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-700"
-              }`}
-            >
-              Tất cả ({students.length})
-            </button>
-            {filteredClasses.map((c) => {
-              const cnt = students.filter((s) => s.class_id === c.id).length;
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedClassId(c.id)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                    selectedClassId === c.id
-                      ? "bg-rose-600 text-white"
-                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  {c.hsk_level} • {c.name} ({cnt})
-                </button>
-              );
-            })}
-            <button
-              onClick={() => setSelectedClassId("none")}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                selectedClassId === "none"
-                  ? "bg-amber-600 text-white"
-                  : "border border-slate-200 bg-white text-slate-700"
-              }`}
-            >
-              Chưa xếp lớp
-            </button>
+            {!isSearching && (
+              <div className="space-y-3 border-t border-slate-100 pt-3">
+                <div>
+                  <div className="mb-1.5 text-xs font-semibold uppercase text-slate-500">
+                    Bước 1: Chọn khóa HSK
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(["HSK1", "HSK2", "HSK3", "HSK4", "HSK5"] as HskLevel[]).map((lvl) => (
+                      <button
+                        key={lvl}
+                        onClick={() => {
+                          setHskFilter(lvl);
+                          setSelectedClassId("");
+                        }}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                          hskFilter === lvl
+                            ? "bg-slate-900 text-white"
+                            : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {lvl} ({classes.filter((c) => c.hsk_level === lvl).length} lớp)
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-xs font-semibold uppercase text-slate-500">
+                    Bước 2: Chọn lớp thuộc khóa {hskFilter}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {filteredClasses.length === 0 && (
+                      <span className="text-xs text-slate-400">Chưa có lớp nào trong khóa {hskFilter}.</span>
+                    )}
+                    {filteredClasses.map((c) => {
+                      const cnt = students.filter((s) => s.class_id === c.id).length;
+                      return (
+                        <button
+                          key={c.id}
+                          onClick={() => setSelectedClassId(c.id)}
+                          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                            selectedClassId === c.id
+                              ? "bg-rose-600 text-white"
+                              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {c.name} ({cnt} học viên)
+                        </button>
+                      );
+                    })}
+                    <button
+                      onClick={() => setSelectedClassId("none")}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                        selectedClassId === "none"
+                          ? "bg-amber-600 text-white"
+                          : "border border-slate-200 bg-white text-slate-700"
+                      }`}
+                    >
+                      Chưa xếp lớp ({students.filter((s) => !s.class_id).length})
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -958,8 +968,27 @@ ${schemaParts.join(",\n")}
           </form>
 
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-slate-900">Danh sách lớp ({classes.length})</h2>
-            {classes.map((c) => {
+            <h2 className="text-lg font-bold text-slate-900">Danh sách lớp theo khóa</h2>
+            <div className="flex flex-wrap gap-1.5 pb-2">
+              {(["HSK1", "HSK2", "HSK3", "HSK4", "HSK5"] as HskLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setClassListHsk(lvl)}
+                  className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                    classListHsk === lvl
+                      ? "bg-rose-600 text-white"
+                      : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {lvl} ({classes.filter((c) => c.hsk_level === lvl).length})
+                </button>
+              ))}
+            </div>
+            {classes.filter((c) => c.hsk_level === classListHsk).length === 0 && (
+              <p className="text-xs text-slate-400">Chưa có lớp nào thuộc khóa {classListHsk}.</p>
+            )}
+            {classes.filter((c) => c.hsk_level === classListHsk).map((c) => {
               const count = students.filter((s) => s.class_id === c.id).length;
               return (
                 <div

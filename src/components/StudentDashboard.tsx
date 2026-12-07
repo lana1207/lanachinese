@@ -187,7 +187,7 @@ export default function StudentDashboard({
             ? new File([blob], `speaking-${i}-${Date.now()}.webm`, { type: "audio/webm" })
             : f;
           if (fileToUp) {
-            const ext = fileToUp.name.split(".").pop() || "webm";
+            const ext = (fileToUp.name.split(".").pop() || "webm").replace(/[^a-zA-Z0-9]/g, "") || "webm";
             const path = `${profile.id}/${a.id}-sp-${i}-${Date.now()}.${ext}`;
             const { error: upErr } = await supabase.storage
               .from("homework-files")
@@ -205,7 +205,7 @@ export default function StudentDashboard({
       let hwUrl = existingSub?.file_url || "";
       const hwMax = types.includes("handwriting") ? a.handwriting_max_score || 10 : 0;
       if (types.includes("handwriting") && handwritingFile) {
-        const ext = handwritingFile.name.split(".").pop() || "jpg";
+        const ext = (handwritingFile.name.split(".").pop() || "jpg").replace(/[^a-zA-Z0-9]/g, "") || "jpg";
         const path = `${profile.id}/${a.id}-hw-${Date.now()}.${ext}`;
         const { error: upErr } = await supabase.storage
           .from("homework-files")
