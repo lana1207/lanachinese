@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase, Profile } from "@/lib/supabase";
 import AuthForm from "@/components/AuthForm";
 import StudentDashboard from "@/components/StudentDashboard";
@@ -10,15 +10,25 @@ import { BookOpen, LogOut, Loader2 } from "lucide-react";
 export default function Home() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const profileRef = useRef<Profile | null>(null);
 
-  const loadProfile = useCallback(async () => {
-    setLoading(true);
+  const loadProfile = useCallback(async (forceRefresh = false) => {
+    if (!profileRef.current) {
+      setLoading(true);
+    }
+
     const {
       data: { session },
     } = await supabase.auth.getSession();
 
     if (!session) {
+      profileRef.current = null;
       setProfile(null);
+      setLoading(false);
+      return;
+    }
+
+    if (!forceRefresh && profileRef.current && profileRef.current.id === session.user.id) {
       setLoading(false);
       return;
     }
@@ -29,20 +39,28 @@ export default function Home() {
       .eq("id", session.user.id)
       .single();
 
+    profileRef.current = data || null;
     setProfile(data || null);
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    loadProfile();
-    const { data: listener } = supabase.auth.onAuthStateChange(() => {
-      loadProfile();
+    loadProfile(true);
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        profileRef.current = null;
+        setProfile(null);
+        setLoading(false);
+      } else if (event === "SIGNED_IN") {
+        loadProfile(false);
+      }
     });
     return () => listener.subscription.unsubscribe();
   }, [loadProfile]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    profileRef.current = null;
     setProfile(null);
   };
 
@@ -55,7 +73,7 @@ export default function Home() {
   }
 
   if (!profile) {
-    return <AuthForm onAuthSuccess={loadProfile} />;
+    return <AuthForm onAuthSuccess={() => loadProfile(true)} />;
   }
 
   return (
@@ -93,7 +111,7 @@ export default function Home() {
         {profile.role === "teacher" ? (
           <TeacherDashboard />
         ) : (
-          <StudentDashboard profile={profile} onProfileUpdated={loadProfile} />
+          <StudentDashboard profile={profile} onProfileUpdated={() => loadProfile(true)} />
         )}
       </main>
     </div>
