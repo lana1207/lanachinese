@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { supabase, Profile, Lesson, Assignment, Submission } from "@/lib/supabase";
+import { supabase, Profile, Lesson, Assignment, Submission, ClassRoom } from "@/lib/supabase";
 import AudioRecorder from "./AudioRecorder";
 import {
   BookOpen,
@@ -14,6 +14,7 @@ import {
   Upload,
   BarChart3,
   Clock,
+  GraduationCap,
 } from "lucide-react";
 
 function getYoutubeEmbedUrl(url: string) {
@@ -22,8 +23,18 @@ function getYoutubeEmbedUrl(url: string) {
   return match ? `https://www.youtube.com/embed/${match[1]}` : "";
 }
 
-export default function StudentDashboard({ profile }: { profile: Profile }) {
+export default function StudentDashboard({
+  profile,
+  onProfileUpdated,
+}: {
+  profile: Profile;
+  onProfileUpdated: () => void;
+}) {
   const [tab, setTab] = useState<"lessons" | "assignments" | "progress">("lessons");
+  const [myClass, setMyClass] = useState<ClassRoom | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState("");
+  const [joining, setJoining] = useState(false);
+
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
@@ -37,22 +48,72 @@ export default function StudentDashboard({ profile }: { profile: Profile }) {
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
-    const [{ data: lData }, { data: aData }, { data: sData }] = await Promise.all([
+    const [{ data: lData }, { data: aData }, { data: sData }, classRes] = await Promise.all([
       supabase.from("lessons").select("*").order("created_at", { ascending: false }),
       supabase.from("assignments").select("*").order("created_at", { ascending: false }),
       supabase.from("submissions").select("*").eq("student_id", profile.id),
+      profile.class_id
+        ? supabase.from("classes").select("*").eq("id", profile.class_id).single()
+        : Promise.resolve({ data: null }),
     ]);
+
+    setMyClass(classRes.data || null);
+
     if (lData) {
-      setLessons(lData);
-      if (!selectedLesson && lData.length > 0) setSelectedLesson(lData[0]);
+      const filteredLessons = lData.filter(
+        (l) => !l.class_id || l.class_id === profile.class_id
+      );
+      setLessons(filteredLessons);
+      setSelectedLesson((prev) =>
+        prev && filteredLessons.some((fl) => fl.id === prev.id)
+          ? prev
+          : filteredLessons[0] || null
+      );
     }
-    if (aData) setAssignments(aData);
+
+    if (aData) {
+      const filteredAssignments = aData.filter(
+        (a) => !a.class_id || a.class_id === profile.class_id
+      );
+      setAssignments(filteredAssignments);
+    }
+
     if (sData) setSubmissions(sData);
-  }, [profile.id, selectedLesson]);
+  }, [profile.id, profile.class_id]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const handleJoinClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = joinCodeInput.trim().toUpperCase();
+    if (!code) return;
+    setJoining(true);
+    try {
+      const { data: cls, error: findErr } = await supabase
+        .from("classes")
+        .select("*")
+        .ilike("join_code", code)
+        .single();
+      if (findErr || !cls) {
+        alert("Không tìm thấy mã lớp này. Bạn kiểm tra lại với giáo viên nhé!");
+        return;
+      }
+      const { error: updErr } = await supabase
+        .from("profiles")
+        .update({ class_id: cls.id })
+        .eq("id", profile.id);
+      if (updErr) throw updErr;
+      alert(`Đã tham gia lớp: ${cls.name}`);
+      setJoinCodeInput("");
+      onProfileUpdated();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Lỗi tham gia lớp");
+    } finally {
+      setJoining(false);
+    }
+  };
 
   const speakChinese = (text: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -148,12 +209,55 @@ export default function StudentDashboard({ profile }: { profile: Profile }) {
     }
   };
 
-  const completedCount = submissions.length;
+  const completedCount = assignments.filter((a) => getSubmission(a.id)).length;
   const totalAssignments = assignments.length;
   const completionRate = totalAssignments > 0 ? Math.round((completedCount / totalAssignments) * 100) : 0;
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6">
+      {/* Banner thông tin lớp học hiện tại / Nhập mã lớp */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-100 bg-white p-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+            <GraduationCap className="h-5 w-5" />
+          </div>
+          <div>
+            {myClass ? (
+              <>
+                <div className="text-sm font-bold text-slate-900">Lớp: {myClass.name}</div>
+                {myClass.schedule && (
+                  <div className="text-xs text-slate-500">Lịch học: {myClass.schedule}</div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="text-sm font-bold text-amber-700">Bạn chưa vào lớp học nào</div>
+                <div className="text-xs text-slate-500">
+                  Nhập mã lớp do giáo viên cung cấp để xem bài học riêng của lớp bạn.
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        <form onSubmit={handleJoinClass} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={joinCodeInput}
+            onChange={(e) => setJoinCodeInput(e.target.value)}
+            placeholder="Nhập mã lớp (vd: HSK1-K12)"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-none"
+          />
+          <button
+            disabled={joining}
+            type="submit"
+            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+          >
+            {joining ? "Đang vào..." : myClass ? "Đổi lớp" : "Vào lớp"}
+          </button>
+        </form>
+      </div>
+
       {/* Thanh điều hướng Tab */}
       <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         <button
@@ -194,7 +298,7 @@ export default function StudentDashboard({ profile }: { profile: Profile }) {
             </h2>
             {lessons.length === 0 && (
               <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-500">
-                Chưa có bài học nào được đăng.
+                Chưa có bài học nào cho lớp của bạn.
               </p>
             )}
             {lessons.map((l) => (
@@ -319,7 +423,7 @@ export default function StudentDashboard({ profile }: { profile: Profile }) {
         <div className="space-y-4">
           {assignments.length === 0 && (
             <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
-              Hiện chưa có bài tập nào được giao.
+              Hiện chưa có bài tập nào cho lớp của bạn.
             </p>
           )}
 

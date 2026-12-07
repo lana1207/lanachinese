@@ -5,11 +5,20 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+export type ClassRoom = {
+  id: string;
+  name: string;
+  schedule: string;
+  join_code: string;
+  created_at: string;
+};
+
 export type Profile = {
   id: string;
   email: string;
   full_name: string;
   role: "teacher" | "student";
+  class_id: string | null;
   created_at: string;
 };
 
@@ -21,6 +30,7 @@ export type VocabItem = {
 
 export type Lesson = {
   id: string;
+  class_id: string | null;
   title: string;
   description: string;
   video_url: string;
@@ -38,6 +48,7 @@ export type QuizQuestion = {
 export type Assignment = {
   id: string;
   lesson_id: string | null;
+  class_id: string | null;
   title: string;
   type: "quiz" | "speaking" | "handwriting";
   instructions: string;

@@ -93,7 +93,7 @@ export default function Home() {
         {profile.role === "teacher" ? (
           <TeacherDashboard />
         ) : (
-          <StudentDashboard profile={profile} />
+          <StudentDashboard profile={profile} onProfileUpdated={loadProfile} />
         )}
       </main>
     </div>

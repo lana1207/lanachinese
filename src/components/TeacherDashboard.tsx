@@ -1,17 +1,27 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { supabase, Profile, Lesson, Assignment, Submission, QuizQuestion } from "@/lib/supabase";
-import { BookPlus, ClipboardPlus, Users, Plus, Trash2, Check } from "lucide-react";
+import { supabase, Profile, Lesson, Assignment, Submission, QuizQuestion, ClassRoom } from "@/lib/supabase";
+import { BookPlus, ClipboardPlus, Users, Plus, Trash2, Check, GraduationCap, Copy } from "lucide-react";
 
 export default function TeacherDashboard() {
-  const [tab, setTab] = useState<"lessons" | "assignments" | "progress">("progress");
+  const [tab, setTab] = useState<"progress" | "classes" | "lessons" | "assignments">("progress");
+  const [selectedClassFilter, setSelectedClassFilter] = useState<string>("all");
+
+  const [classes, setClasses] = useState<ClassRoom[]>([]);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [students, setStudents] = useState<Profile[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
 
+  // Form Lớp học mới
+  const [cName, setCName] = useState("");
+  const [cSchedule, setCSchedule] = useState("");
+  const [cCode, setCCode] = useState("");
+  const [savingClass, setSavingClass] = useState(false);
+
   // Form Bài học mới
+  const [lClassId, setLClassId] = useState("");
   const [lTitle, setLTitle] = useState("");
   const [lDesc, setLDesc] = useState("");
   const [lVideo, setLVideo] = useState("");
@@ -20,6 +30,7 @@ export default function TeacherDashboard() {
   const [savingLesson, setSavingLesson] = useState(false);
 
   // Form Bài tập mới
+  const [aClassId, setAClassId] = useState("");
   const [aTitle, setATitle] = useState("");
   const [aType, setAType] = useState<"quiz" | "speaking" | "handwriting">("quiz");
   const [aLessonId, setALessonId] = useState("");
@@ -36,12 +47,15 @@ export default function TeacherDashboard() {
   const [gradeFeedback, setGradeFeedback] = useState<string>("");
 
   const loadAll = useCallback(async () => {
-    const [{ data: lData }, { data: aData }, { data: stData }, { data: sData }] = await Promise.all([
-      supabase.from("lessons").select("*").order("created_at", { ascending: false }),
-      supabase.from("assignments").select("*").order("created_at", { ascending: false }),
-      supabase.from("profiles").select("*").eq("role", "student").order("full_name"),
-      supabase.from("submissions").select("*"),
-    ]);
+    const [{ data: cData }, { data: lData }, { data: aData }, { data: stData }, { data: sData }] =
+      await Promise.all([
+        supabase.from("classes").select("*").order("created_at", { ascending: false }),
+        supabase.from("lessons").select("*").order("created_at", { ascending: false }),
+        supabase.from("assignments").select("*").order("created_at", { ascending: false }),
+        supabase.from("profiles").select("*").eq("role", "student").order("full_name"),
+        supabase.from("submissions").select("*"),
+      ]);
+    if (cData) setClasses(cData);
     if (lData) setLessons(lData);
     if (aData) setAssignments(aData);
     if (stData) setStudents(stData);
@@ -51,6 +65,44 @@ export default function TeacherDashboard() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const handleCreateClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingClass(true);
+    try {
+      const code = (cCode.trim() || `HSK-${Math.floor(1000 + Math.random() * 9000)}`).toUpperCase();
+      const { error } = await supabase.from("classes").insert({
+        name: cName.trim(),
+        schedule: cSchedule.trim(),
+        join_code: code,
+      });
+      if (error) throw error;
+      alert(`Đã tạo lớp "${cName}" với mã lớp: ${code}`);
+      setCName("");
+      setCSchedule("");
+      setCCode("");
+      loadAll();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Lỗi tạo lớp học");
+    } finally {
+      setSavingClass(false);
+    }
+  };
+
+  const handleDeleteClass = async (id: string) => {
+    if (!confirm("Xóa lớp học này? (Học viên và bài học vẫn được giữ lại)")) return;
+    await supabase.from("classes").delete().eq("id", id);
+    loadAll();
+  };
+
+  const handleAssignStudentClass = async (studentId: string, classId: string) => {
+    const { error } = await supabase
+      .from("profiles")
+      .update({ class_id: classId || null })
+      .eq("id", studentId);
+    if (error) alert(error.message);
+    else loadAll();
+  };
 
   const handleCreateLesson = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +126,7 @@ export default function TeacherDashboard() {
         });
 
       const { error } = await supabase.from("lessons").insert({
+        class_id: lClassId || null,
         title: lTitle,
         description: lDesc,
         video_url: lVideo,
@@ -100,6 +153,7 @@ export default function TeacherDashboard() {
     setSavingAssignment(true);
     try {
       const { error } = await supabase.from("assignments").insert({
+        class_id: aClassId || null,
         lesson_id: aLessonId || null,
         title: aTitle,
         type: aType,
@@ -140,48 +194,90 @@ export default function TeacherDashboard() {
     }
   };
 
+  const getClassName = (classId: string | null) =>
+    classes.find((c) => c.id === classId)?.name || "Chung (Tất cả lớp)";
+
+  const filteredStudents =
+    selectedClassFilter === "all"
+      ? students
+      : selectedClassFilter === "none"
+      ? students.filter((s) => !s.class_id)
+      : students.filter((s) => s.class_id === selectedClassFilter);
+
+  const filteredAssignments =
+    selectedClassFilter === "all"
+      ? assignments
+      : assignments.filter((a) => !a.class_id || a.class_id === selectedClassFilter);
+
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        <button
-          onClick={() => setTab("progress")}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
-            tab === "progress" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <Users className="h-4 w-4" />
-          Theo dõi tiến độ & Chấm bài
-        </button>
-        <button
-          onClick={() => setTab("lessons")}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
-            tab === "lessons" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <BookPlus className="h-4 w-4" />
-          Đăng bài ôn tập ({lessons.length})
-        </button>
-        <button
-          onClick={() => setTab("assignments")}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
-            tab === "assignments" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
-          }`}
-        >
-          <ClipboardPlus className="h-4 w-4" />
-          Giao bài tập ({assignments.length})
-        </button>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setTab("progress")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
+              tab === "progress" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            Tiến độ & Chấm bài
+          </button>
+          <button
+            onClick={() => setTab("classes")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
+              tab === "classes" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <GraduationCap className="h-4 w-4" />
+            Quản lý Lớp học ({classes.length})
+          </button>
+          <button
+            onClick={() => setTab("lessons")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
+              tab === "lessons" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <BookPlus className="h-4 w-4" />
+            Đăng bài ôn tập ({lessons.length})
+          </button>
+          <button
+            onClick={() => setTab("assignments")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${
+              tab === "assignments" ? "bg-rose-600 text-white" : "bg-white text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <ClipboardPlus className="h-4 w-4" />
+            Giao bài tập ({assignments.length})
+          </button>
+        </div>
+
+        {tab === "progress" && (
+          <select
+            value={selectedClassFilter}
+            onChange={(e) => setSelectedClassFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700"
+          >
+            <option value="all">Lọc: Tất cả các lớp</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                Lớp: {c.name}
+              </option>
+            ))}
+            <option value="none">Chưa xếp lớp</option>
+          </select>
+        )}
       </div>
 
-      {/* TAB 1: THEO DÕI TIẾN ĐỘ & CHẤM BÀI */}
+      {/* TAB 1: TIẾN ĐỘ & CHẤM BÀI */}
       {tab === "progress" && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-bold text-slate-900">
-              Tổng quan tiến độ học viên ({students.length} học sinh)
+              Tổng quan tiến độ học viên ({filteredStudents.length} học sinh)
             </h2>
-            {students.length === 0 ? (
+            {filteredStudents.length === 0 ? (
               <p className="text-sm text-slate-500">
-                Chưa có học viên nào đăng ký. Hãy gửi đường dẫn trang web để học viên tạo tài khoản.
+                Chưa có học viên nào trong nhóm lọc này.
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -189,24 +285,47 @@ export default function TeacherDashboard() {
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Học viên</th>
-                      <th className="px-4 py-3">Email</th>
+                      <th className="px-4 py-3">Xếp lớp</th>
                       <th className="px-4 py-3">Đã nộp</th>
                       <th className="px-4 py-3">Tiến độ</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {students.map((st) => {
-                      const stSubs = submissions.filter((s) => s.student_id === st.id);
+                    {filteredStudents.map((st) => {
+                      const stAssignments = assignments.filter(
+                        (a) => !a.class_id || a.class_id === st.class_id
+                      );
+                      const stSubs = submissions.filter(
+                        (s) =>
+                          s.student_id === st.id &&
+                          stAssignments.some((a) => a.id === s.assignment_id)
+                      );
                       const pct =
-                        assignments.length > 0
-                          ? Math.round((stSubs.length / assignments.length) * 100)
+                        stAssignments.length > 0
+                          ? Math.round((stSubs.length / stAssignments.length) * 100)
                           : 0;
                       return (
                         <tr key={st.id}>
-                          <td className="px-4 py-3 font-semibold text-slate-900">{st.full_name}</td>
-                          <td className="px-4 py-3 text-slate-500">{st.email}</td>
                           <td className="px-4 py-3">
-                            {stSubs.length}/{assignments.length} bài
+                            <div className="font-semibold text-slate-900">{st.full_name}</div>
+                            <div className="text-xs text-slate-500">{st.email}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <select
+                              value={st.class_id || ""}
+                              onChange={(e) => handleAssignStudentClass(st.id, e.target.value)}
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            >
+                              <option value="">-- Chưa xếp lớp --</option>
+                              {classes.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="px-4 py-3">
+                            {stSubs.length}/{stAssignments.length} bài
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
@@ -230,111 +349,238 @@ export default function TeacherDashboard() {
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-lg font-bold text-slate-900">
-              Danh sách bài nộp cần xem & chấm điểm ({submissions.length})
+              Danh sách bài nộp cần xem & chấm điểm
             </h2>
             <div className="space-y-4">
-              {submissions.map((sub) => {
-                const student = students.find((s) => s.id === sub.student_id);
-                const assignment = assignments.find((a) => a.id === sub.assignment_id);
-                if (!student || !assignment) return null;
+              {submissions
+                .filter(
+                  (sub) =>
+                    filteredStudents.some((st) => st.id === sub.student_id) &&
+                    filteredAssignments.some((a) => a.id === sub.assignment_id)
+                )
+                .map((sub) => {
+                  const student = students.find((s) => s.id === sub.student_id);
+                  const assignment = assignments.find((a) => a.id === sub.assignment_id);
+                  if (!student || !assignment) return null;
 
-                return (
-                  <div key={sub.id} className="rounded-xl border border-slate-200 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-bold text-slate-900">{student.full_name}</span>
-                        <span className="mx-2 text-slate-400">•</span>
-                        <span className="font-medium text-rose-600">{assignment.title}</span>
-                      </div>
-                      <span className="text-xs text-slate-500">
-                        Điểm hiện tại:{" "}
-                        <strong>
-                          {sub.score !== null ? `${sub.score}/${sub.max_score ?? 10}` : "Chưa chấm"}
-                        </strong>
-                      </span>
-                    </div>
-
-                    {sub.file_url && assignment.type === "speaking" && (
-                      <div className="mt-3">
-                        <audio controls src={sub.file_url} className="w-full max-w-md" />
-                      </div>
-                    )}
-
-                    {sub.file_url && assignment.type === "handwriting" && (
-                      <div className="mt-3">
-                        <a href={sub.file_url} target="_blank" rel="noreferrer">
-                          <img
-                            src={sub.file_url}
-                            alt="Bài viết chữ Hán"
-                            className="max-h-64 rounded-lg border border-slate-200 object-contain"
-                          />
-                        </a>
-                      </div>
-                    )}
-
-                    <div className="mt-3">
-                      {gradingId === sub.id ? (
-                        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-3">
-                          <input
-                            type="number"
-                            min={0}
-                            max={10}
-                            value={gradeScore}
-                            onChange={(e) => setGradeScore(Number(e.target.value))}
-                            className="w-20 rounded border border-slate-300 px-2 py-1 text-sm"
-                            placeholder="Điểm"
-                          />
-                          <input
-                            type="text"
-                            value={gradeFeedback}
-                            onChange={(e) => setGradeFeedback(e.target.value)}
-                            className="min-w-[240px] flex-1 rounded border border-slate-300 px-3 py-1 text-sm"
-                            placeholder="Nhận xét phát âm / nét chữ cho học sinh..."
-                          />
-                          <button
-                            onClick={() => handleSaveGrade(sub.id)}
-                            className="flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                          >
-                            <Check className="h-3.5 w-3.5" /> Lưu điểm
-                          </button>
+                  return (
+                    <div key={sub.id} className="rounded-xl border border-slate-200 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-bold text-slate-900">{student.full_name}</span>
+                          <span className="mx-2 text-slate-400">•</span>
+                          <span className="font-medium text-rose-600">{assignment.title}</span>
+                          <span className="ml-2 rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                            {getClassName(assignment.class_id)}
+                          </span>
                         </div>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            setGradingId(sub.id);
-                            setGradeScore(sub.score ?? 10);
-                            setGradeFeedback(sub.teacher_feedback || "");
-                          }}
-                          className="text-xs font-semibold text-rose-600 hover:underline"
-                        >
-                          Chấm điểm & Viết nhận xét
-                        </button>
+                        <span className="text-xs text-slate-500">
+                          Điểm hiện tại:{" "}
+                          <strong>
+                            {sub.score !== null ? `${sub.score}/${sub.max_score ?? 10}` : "Chưa chấm"}
+                          </strong>
+                        </span>
+                      </div>
+
+                      {sub.file_url && assignment.type === "speaking" && (
+                        <div className="mt-3">
+                          <audio controls src={sub.file_url} className="w-full max-w-md" />
+                        </div>
                       )}
+
+                      {sub.file_url && assignment.type === "handwriting" && (
+                        <div className="mt-3">
+                          <a href={sub.file_url} target="_blank" rel="noreferrer">
+                            <img
+                              src={sub.file_url}
+                              alt="Bài viết chữ Hán"
+                              className="max-h-64 rounded-lg border border-slate-200 object-contain"
+                            />
+                          </a>
+                        </div>
+                      )}
+
+                      <div className="mt-3">
+                        {gradingId === sub.id ? (
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-3">
+                            <input
+                              type="number"
+                              min={0}
+                              max={10}
+                              value={gradeScore}
+                              onChange={(e) => setGradeScore(Number(e.target.value))}
+                              className="w-20 rounded border border-slate-300 px-2 py-1 text-sm"
+                              placeholder="Điểm"
+                            />
+                            <input
+                              type="text"
+                              value={gradeFeedback}
+                              onChange={(e) => setGradeFeedback(e.target.value)}
+                              className="min-w-[240px] flex-1 rounded border border-slate-300 px-3 py-1 text-sm"
+                              placeholder="Nhận xét phát âm / nét chữ cho học sinh..."
+                            />
+                            <button
+                              onClick={() => handleSaveGrade(sub.id)}
+                              className="flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <Check className="h-3.5 w-3.5" /> Lưu điểm
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              setGradingId(sub.id);
+                              setGradeScore(sub.score ?? 10);
+                              setGradeFeedback(sub.teacher_feedback || "");
+                            }}
+                            className="text-xs font-semibold text-rose-600 hover:underline"
+                          >
+                            Chấm điểm & Viết nhận xét
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB 2: ĐĂNG BÀI ÔN TẬP */}
+      {/* TAB 2: QUẢN LÝ LỚP HỌC */}
+      {tab === "classes" && (
+        <div className="grid gap-6 md:grid-cols-2">
+          <form
+            onSubmit={handleCreateClass}
+            className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+          >
+            <h2 className="text-lg font-bold text-slate-900">Tạo lớp học mới</h2>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Tên lớp (kèm trình độ / ngày khai giảng)
+              </label>
+              <input
+                required
+                value={cName}
+                onChange={(e) => setCName(e.target.value)}
+                placeholder="Ví dụ: HSK 1 - Khai giảng 10/12"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Lịch học / Ghi chú
+              </label>
+              <input
+                value={cSchedule}
+                onChange={(e) => setCSchedule(e.target.value)}
+                placeholder="Ví dụ: Tối Thứ 2-4-6 (19:30 - 21:00)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Mã lớp (Học sinh dùng mã này để vào lớp)
+              </label>
+              <input
+                value={cCode}
+                onChange={(e) => setCCode(e.target.value)}
+                placeholder="Ví dụ: HSK1-1012 (để trống sẽ tự tạo)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase"
+              />
+            </div>
+            <button
+              disabled={savingClass}
+              type="submit"
+              className="rounded-lg bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+            >
+              {savingClass ? "Đang tạo..." : "Tạo lớp học"}
+            </button>
+          </form>
+
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="text-lg font-bold text-slate-900">
+              Danh sách lớp đang mở ({classes.length})
+            </h2>
+            {classes.length === 0 && (
+              <p className="text-sm text-slate-500">Chưa có lớp nào. Hãy tạo lớp đầu tiên bên trái.</p>
+            )}
+            {classes.map((c) => {
+              const count = students.filter((s) => s.class_id === c.id).length;
+              return (
+                <div
+                  key={c.id}
+                  className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900">{c.name}</div>
+                    {c.schedule && <div className="text-xs text-slate-500">{c.schedule}</div>}
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="rounded bg-rose-100 px-2 py-0.5 font-mono text-xs font-bold text-rose-700">
+                        Mã lớp: {c.join_code}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(c.join_code);
+                          alert(`Đã copy mã lớp: ${c.join_code}`);
+                        }}
+                        className="text-slate-400 hover:text-slate-700"
+                        title="Copy mã lớp"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="text-xs text-slate-500">• {count} học viên</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteClass(c.id)}
+                    className="text-slate-400 hover:text-red-600"
+                    title="Xóa lớp"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: ĐĂNG BÀI ÔN TẬP */}
       {tab === "lessons" && (
         <form
           onSubmit={handleCreateLesson}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
           <h2 className="text-lg font-bold text-slate-900">Thêm bài học ôn tập mới</h2>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Tên bài học</label>
-            <input
-              required
-              value={lTitle}
-              onChange={(e) => setLTitle(e.target.value)}
-              placeholder="Ví dụ: Bài 1 - Chào hỏi cơ bản"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Dành cho lớp</label>
+              <select
+                value={lClassId}
+                onChange={(e) => setLClassId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Chung (Tất cả các lớp đều thấy)</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Tên bài học</label>
+              <input
+                required
+                value={lTitle}
+                onChange={(e) => setLTitle(e.target.value)}
+                placeholder="Ví dụ: Bài 1 - Chào hỏi cơ bản"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">Ghi chú / Tóm tắt bài</label>
@@ -391,14 +637,29 @@ export default function TeacherDashboard() {
         </form>
       )}
 
-      {/* TAB 3: GIAO BÀI TẬP */}
+      {/* TAB 4: GIAO BÀI TẬP */}
       {tab === "assignments" && (
         <form
           onSubmit={handleCreateAssignment}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
           <h2 className="text-lg font-bold text-slate-900">Giao bài tập mới cho học sinh</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Giao cho lớp</label>
+              <select
+                value={aClassId}
+                onChange={(e) => setAClassId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Chung (Tất cả lớp)</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-slate-700">Tiêu đề bài tập</label>
               <input
