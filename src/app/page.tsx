@@ -17,6 +17,18 @@ export default function Home() {
       setLoading(true);
     }
 
+    if (typeof window !== "undefined") {
+      const remember = localStorage.getItem("hanyu_remember_me");
+      const active = sessionStorage.getItem("hanyu_active_session");
+      if (remember === "false" && !active) {
+        await supabase.auth.signOut();
+        profileRef.current = null;
+        setProfile(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     const {
       data: { session },
     } = await supabase.auth.getSession();
@@ -59,6 +71,9 @@ export default function Home() {
   }, [loadProfile]);
 
   const handleLogout = async () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("hanyu_active_session");
+    }
     await supabase.auth.signOut();
     profileRef.current = null;
     setProfile(null);

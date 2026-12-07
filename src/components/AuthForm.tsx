@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { BookOpen, Loader2 } from "lucide-react";
 
@@ -9,9 +9,23 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedEmail = localStorage.getItem("hanyu_saved_email");
+      const savedRemember = localStorage.getItem("hanyu_remember_me");
+      if (savedRemember === "false") {
+        setRememberMe(false);
+      } else {
+        setRememberMe(true);
+        if (savedEmail) setEmail(savedEmail);
+      }
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,7 +43,7 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
           },
         });
         if (signUpError) throw signUpError;
-        setMessage("Đăng ký thành công! Nếu hệ thống yêu cầu xác nhận email, hãy kiểm tra hộp thư hoặc đăng nhập ngay.");
+        setMessage("Đăng ký thành công! Bạn có thể bấm Đăng nhập ngay.");
         setIsSignUp(false);
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -37,6 +51,16 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
           password,
         });
         if (signInError) throw signInError;
+
+        if (typeof window !== "undefined") {
+          localStorage.setItem("hanyu_remember_me", rememberMe ? "true" : "false");
+          if (rememberMe) {
+            localStorage.setItem("hanyu_saved_email", email);
+          } else {
+            localStorage.removeItem("hanyu_saved_email");
+          }
+          sessionStorage.setItem("hanyu_active_session", "true");
+        }
         onAuthSuccess();
       }
     } catch (err: unknown) {
@@ -60,22 +84,16 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {error}
-          </div>
+          <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
         )}
         {message && (
-          <div className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">
-            {message}
-          </div>
+          <div className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{message}</div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {isSignUp && (
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">
-                Họ và tên
-              </label>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Họ và tên</label>
               <input
                 type="text"
                 required
@@ -88,9 +106,7 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
           )}
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">
-              Email
-            </label>
+            <label className="mb-1 block text-sm font-medium text-slate-700">Email</label>
             <input
               type="email"
               required
@@ -102,9 +118,7 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">
-              Mật khẩu
-            </label>
+            <label className="mb-1 block text-sm font-medium text-slate-700">Mật khẩu</label>
             <input
               type="password"
               required
@@ -115,6 +129,18 @@ export default function AuthForm({ onAuthSuccess }: { onAuthSuccess: () => void 
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-rose-500 focus:outline-none"
             />
           </div>
+
+          {!isSignUp && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-4 w-4 rounded accent-rose-600"
+              />
+              Nhớ tài khoản (tự động giữ đăng nhập cho lần sau)
+            </label>
+          )}
 
           <button
             type="submit"
