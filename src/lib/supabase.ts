@@ -22,6 +22,7 @@ export type Profile = {
   full_name: string;
   role: "teacher" | "student";
   class_id: string | null;
+  class_ids?: string[];
   student_code: string | null;
   created_at: string;
 };
